@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 #
 # Copyright (C) 2025-26 https://github.com/ArKT-7/Auto-Installer-Forge
 #
@@ -18,9 +18,11 @@ URL_7ZZS="$BASE_URL/bin/linux_amd64/7zzs"
 URL_SIMG2IMG="$BASE_URL/bin/linux_amd64/simg2img"
 
 ORIGINAL_DIR="$PWD"
+REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPTS_DIR="$REPO_DIR/auto-installer-scripts"
 current_dir=$(basename "$PWD")
 if [ "$current_dir" = "Auto-Installer-Forge" ]; then
-  BIN_DIR="$PWD/bin"
+  BIN_DIR="${TMPDIR:-/tmp}/Auto-Installer-Forge"
   WORK_DIR="$PWD/out"
   MAGISK_DIR="$BIN_DIR/magisk_patch"
 else
@@ -28,18 +30,28 @@ else
   WORK_DIR="$PWD/Auto-Installer-Forge/out"
   MAGISK_DIR="$BIN_DIR/magisk_patch"
 fi
-mkdir -p "$WORK_DIR" "$MAGISK_DIR"
+mkdir -p "$BIN_DIR" "$WORK_DIR" "$MAGISK_DIR"
 # echo -e "BIN_DIR=$BIN_DIR"
 # echo -e "WORK_DIR=$WORK_DIR"
 # echo -e "MAGISK_DIR=$MAGISK_DIR"
 
 log() {
-    echo -e -e "\n[$(date +"%H:%M:%S")] $1"
+    echo -e "\n[$(date +"%H:%M:%S")] $1"
 }
 
 # Function to download and set permissions
 download_and_set_permissions() {
     local url=$1 dest_file=$2
+    local local_rel=""
+    case "$url" in
+        "$BASE_URL"/*) local_rel="${url#$BASE_URL/}" ;;
+    esac
+    if [ -n "$local_rel" ] && [ -f "$REPO_DIR/$local_rel" ]; then
+        cp -f "$REPO_DIR/$local_rel" "$dest_file"
+        chmod +x "$dest_file"
+        echo -e "[LOCAL] $(basename "$dest_file") ready."
+        return 0
+    fi
     log "[INFO] Downloading $(basename "$dest_file")..."
     curl -L -# -o "$dest_file" "$url" || { log "[ERROR] Failed to download $(basename "$dest_file")"; exit 1; }
     chmod +x "$dest_file"
@@ -102,6 +114,21 @@ download_with_fallback() {
     #echo -e "[INFO] Downloading: $(basename "$DEST_FILE")"
 
     EXPECTED_CHECKSUM=$(get_checksum "$FILE_KEY")
+
+    # Copy local file if running inside repo localy
+    local LOCAL_REL="" URL_CAND
+    for URL_CAND in "$PRIMARY_URL" "$FALLBACK_URL"; do
+        case "$URL_CAND" in
+            "$BASE_URL"/*)
+                LOCAL_REL="${URL_CAND#$BASE_URL/}"
+                if [ -n "$LOCAL_REL" ] && [ -f "$REPO_DIR/$LOCAL_REL" ]; then
+                    cp -f "$REPO_DIR/$LOCAL_REL" "$DEST_FILE"
+                    echo -e "[LOCAL] Copied $(basename "$DEST_FILE") from repo."
+                    return 0
+                fi
+                ;;
+        esac
+    done
 
     if download_file "$PRIMARY_URL" "$DEST_FILE"; then
         if verify_checksum "$DEST_FILE" "$EXPECTED_CHECKSUM"; then
@@ -170,7 +197,7 @@ extract_magisk_tools() {
 # Function to patch boot and vendor_boot for TWRP Recovery
 patch_twrp_recovery() {
     if [ -n "$1" ] && [ -f "$1" ]; then
-         INSTALL_TWRP=$(grep '^INSTALL_TWRP=' "$1" | cut -d'=' -f2)
+         INSTALL_TWRP=$(grep '^INSTALL_TWRP=' "$1" | cut -d'=' -f2 | $BIN_DIR/busybox awk '{print $1}')
     fi
 
     if [ -z "$INSTALL_TWRP" ]; then
@@ -291,12 +318,6 @@ patch_twrp_recovery() {
     else
         log "[INFO] No fstab.qcom found — generating default..."
         cat > first_stage_ramdisk/fstab.qcom <<'EOF'
-# The filesystem that contains the filesystem checker binary (typically /system) cannot
-# specify MF_CHECK, and must come before any filesystems that do specify MF_CHECK
-
-#TODO: ArKT Add 'check' as fs_mgr_flags with data partition.
-# Currently we dont have e2fsck compiled. So fs check would failed.
-
 #<src>                                                 <mnt_point>            <type>  <mnt_flags and options>                            <fs_mgr_flags>
 system                                                  /system                erofs   ro                                                   wait,slotselect,avb=vbmeta_system,logical,first_stage_mount,avb_keys=/avb/q-gsi.avbpubkey:/avb/r-gsi.avbpubkey:/avb/s-gsi.avbpubkey
 system                                                  /system                ext4    ro,barrier=1,discard                                 wait,slotselect,avb=vbmeta_system,logical,first_stage_mount,avb_keys=/avb/q-gsi.avbpubkey:/avb/r-gsi.avbpubkey:/avb/s-gsi.avbpubkey
@@ -317,9 +338,6 @@ mi_ext                                                  /mnt/vendor/mi_ext     e
 /dev/block/bootdevice/by-name/dsp                       /vendor/dsp            ext4    ro,nosuid,nodev,barrier=1                            wait,slotselect
 /dev/block/bootdevice/by-name/persist                   /mnt/vendor/persist    ext4    noatime,nosuid,nodev,barrier=1                       wait,check
 /dev/block/bootdevice/by-name/bluetooth                 /vendor/bt_firmware    vfat    ro,shortname=lower,uid=1002,gid=3002,dmask=227,fmask=337,context=u:object_r:bt_firmware_file:s0 wait,slotselect
-# Need to have this entry in here even though the mount point itself is no longer needed.
-# The update_engine code looks for this entry in order to determine the boot device address
-# and fails if it does not find it.
 /dev/block/bootdevice/by-name/misc                      /misc                  emmc    defaults                                             defaults
 /devices/platform/soc/*.ssusb/*.dwc3/xhci-hcd.*.auto* auto                   auto    defaults                                             wait,voldmanaged=usbotg:auto
 EOF
@@ -360,7 +378,7 @@ patch_magisk_boot() {
     fi
 
     # Extract API version
-    sdk_version=$(strings "$TARGET_DIR/images/super.img" | grep -m 1 'ro.build.version.sdk=' | cut -d'=' -f2)
+    sdk_version=$($BIN_DIR/busybox strings "$TARGET_DIR/images/super.img" | grep -m 1 'ro.build.version.sdk=' | cut -d'=' -f2)
     if [ -z "$sdk_version" ]; then
     sdk_version=36
     fi
@@ -608,7 +626,9 @@ CHECKSUM_AVAILABLE=1  # Assume checksum is available
 
 # Download checksum file
 #echo -e "[INFO] Downloading checksum file..."
-if ! download_file "$BASE_URL/bin/checksum.arkt" "$CHECKSUM_FILE"; then
+if [ -f "$REPO_DIR/bin/checksum.arkt" ]; then
+    cp -f "$REPO_DIR/bin/checksum.arkt" "$CHECKSUM_FILE"
+elif ! download_file "$BASE_URL/bin/checksum.arkt" "$CHECKSUM_FILE"; then
     #echo -e "[WARNING] Failed to download checksum file. Continuing without checksum verification!"
     CHECKSUM_AVAILABLE=0  # Set flag to disable checksum verification
 elif ! grep -q "=" "$CHECKSUM_FILE"; then
@@ -804,7 +824,7 @@ for img in system vendor mi_ext odm system_ext product; do
 done
 
 if [ -n "$2" ] && [ -f "$2" ]; then
-    VERIFY_SUPER=$(grep '^VERIFY_SUPER=' "$2" | awk -F'=' '{print $2}' | awk '{print $1}')
+    VERIFY_SUPER=$(grep '^VERIFY_SUPER=' "$2" | $BIN_DIR/busybox awk -F'=' '{print $2}' | $BIN_DIR/busybox awk '{print $1}')
 else
     echo -e "\nVerify super.img integrity? (Extracts & hashes to ensure no corruption, but takes MUCH longer):"
     echo -e "1) Yes (Slower, but safe)"
@@ -1083,7 +1103,7 @@ log "[INFO] Now will Download KernelSU NEXT and Magisk APK for ROOT access!\n"
 
 download_with_fallback \
     "https://github.com/topjohnwu/Magisk/releases/download/v30.7/Magisk-v30.7.apk" \
-    "$BASE_URL/files/Magisk_v30.7.apk" \
+    "$BASE_URL/files/Magisk-v30.7.apk" \
     "$TARGET_DIR/ROOT_APK_INSTALL_THIS_ONLY/Magisk_v30.7.apk" \
     "Magisk-v30.7.apk"
 
@@ -1135,7 +1155,7 @@ if [ "$IS_FASTBOOT_ROM" -eq 1 ]; then
 
 else
     log "[INFO] Extracting build date from ROM..\n"
-    raw_build_date=$(strings "$TARGET_DIR/images/super.img" | grep -m 1 'build.date=' | cut -d'=' -f2)
+    raw_build_date=$($BIN_DIR/busybox strings "$TARGET_DIR/images/super.img" | grep -m 1 'build.date=' | cut -d'=' -f2)
     parsed_input=$(echo "$raw_build_date" | $BIN_DIR/busybox sed -E 's/ [A-Z]{3} / /')
     parsed_build_date=$($BIN_DIR/busybox date -d "$parsed_input" -D "%a %b %d %T %Y" +"%d %b %Y")
     echo -e "Parsed date: $parsed_build_date"
@@ -1151,7 +1171,7 @@ log "[INFO] Now, let's update configration file for this rom!\n"
 #update_field "DEVICE_CODE" "DEVICE CODE"
 if [ -n "$2" ] && [ -f "$2" ]; then
     log "[INFO] using config from $2"
-    ROOT_TYPE=$(grep '^ROOT_TYPE=' "$CONF_FILE" | cut -d'=' -f2)
+    ROOT_TYPE=$(grep '^ROOT_TYPE=' "$CONF_FILE" | cut -d'=' -f2 | $BIN_DIR/busybox awk '{print $1}')
 else
 	update_field "ROM_NAME" "ROM name"
 	update_field "ROM_MAINTAINER" "ROM maintainer"
@@ -1366,10 +1386,13 @@ done
 $BIN_DIR/busybox dos2unix "$CONF_FILE"
 log "[INFO] Cleaning up..."
 $BIN_DIR/busybox rm -f "$tmp_hashes" "$TARGET_DIR/bin/linux/platform-tools-linux.zip" "$TARGET_DIR/bin/windows/platform-tools-windows.zip" "$TARGET_DIR/bin/windows/tee.zip"
-cd
-rm -rf $BIN_DIR
+rm -rf "$BIN_DIR"
 echo -e "[SUCCESS] Cleanup complete."
 
 log "[NOTE] you can also change configrations in META-INF/autoinstaller.conf file anytime!"
 log "[COMPLETED] Auto-Installer-Forge process finished successfully!\n"
-echo "$TARGET_DIR" > "$ORIGINAL_DIR/final_product_path.txt"
+if [ -n "$ORIGINAL_DIR" ] && [ -w "$ORIGINAL_DIR" ] && [ "$ORIGINAL_DIR" != "/" ]; then
+    echo "$TARGET_DIR" > "$ORIGINAL_DIR/final_product_path.txt"
+else
+    echo "$TARGET_DIR" > "$WORK_DIR/final_product_path.txt"
+fi

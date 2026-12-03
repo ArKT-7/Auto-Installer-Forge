@@ -41,20 +41,19 @@ cd && mkdir -p ~/Auto-Installer-Forge && cd ~/Auto-Installer-Forge && curl -sSL 
 su -c "cd / && mkdir -p /tmp/Auto-Installer-Forge && cd /tmp/Auto-Installer-Forge && curl -sSL -o auto_installer https://raw.githubusercontent.com/arkt-7/Auto-Installer-Forge/main/auto_installer && chmod +x auto_installer && ./auto_installer"
 ```
 
-### 😂 Windows (WIP)
+### 🪟 Windows (PowerShell)
 
-**~~Copy and paste in `Windows Terminal` or `PowerShell`~~: Soon TM 🤔 (idk)...**
+**Copy and paste in `Windows Terminal` or `PowerShell`:**
 
 ```powershell
-powershell.exe -C "irm https://raw.githubusercontent.com/arkt-7/Auto-Installer-Forge/main/auto_installer.ps1 | iex"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/arkt-7/Auto-Installer-Forge/main/auto_installer.ps1 -OutFile auto_installer.ps1; .\auto_installer.ps1"
 ```
 
 ---
 
 ## 💡 Important Notes
 
-- **Auto Magisk boot patching** is currently supported on the  **Workflow builder, Linux, and Android scripts**
-- Windows scripts do **not yet support** auto Magisk boot patching
+- **Auto Magisk boot patching** & **TWRP ramdisk integration** are supported on the **Workflow builder, Linux, Android, and Windows scripts**
 - **Currently Tested: Xiaomi Pad 5 (***`nabu`***)**
 - ***`Other devices:`*** **Use at your own risk** — report results via [**Issues**](https://github.com/ArKT-7/Auto-Installer-Forge/issues)
 - **Help in expand**: Successfully used on another device? [**Submit a PR**](https://github.com/ArKT-7/Auto-Installer-Forge/pulls) with device info
