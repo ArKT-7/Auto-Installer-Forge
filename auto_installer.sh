@@ -561,7 +561,7 @@ get_rom_zip_path() {
 echo -e "\nAutomating ROM conversion for easy Fastboot/Recovery flashing for Xiaomi Pad 5 (more devices planned)\n"
 echo -e "This script is Written and Made By °⊥⋊ɹ∀°, Telegram - '@ArKT_7', Github - 'ArKT-7'\n"
 
-REQUIRED_SPACE_KB=25000000
+REQUIRED_SPACE_KB=20000000
 AVAILABLE_SPACE=$(df "$WORK_DIR" | awk 'NR==2 {print $4}')
 if [ "$AVAILABLE_SPACE" -lt "$REQUIRED_SPACE_KB" ]; then
     log "[WARNING] Low disk space in $WORK_DIR! (Available: $((AVAILABLE_SPACE/1024)) MB)"

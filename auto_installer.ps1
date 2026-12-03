@@ -918,10 +918,10 @@ function Rename-InstallerScripts {
 print "`nAutomating ROM conversion for easy Fastboot/Recovery flashing for Xiaomi Pad 5 (more devices planned)`n"
 print "This script is Written and Made By ArKT, Telegram - '@ArKT_7', Github - 'ArKT-7'`n"
 
-$minRequiredBytes = 25 * 1GB
+$minRequiredBytes = 15 * 1GB
 if ($driveInfo.Free -lt $minRequiredBytes) {
     log "[WARNING] Low disk space in $outDir! (Available: $([math]::Round($driveInfo.Free / 1MB)) MB)" Yellow
-    log "[ERROR] No writable partition with >25GB free space found on drive $driveLetter! Available: $([math]::Round($driveInfo.Free / 1GB, 1)) GB" Red
+    log "[ERROR] No writable partition with >15GB free space found on drive $driveLetter! Available: $([math]::Round($driveInfo.Free / 1GB, 1)) GB" Red
     exit 1
 }
 
