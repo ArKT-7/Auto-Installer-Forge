@@ -214,7 +214,7 @@ function Verify-Checksum {
     }
     $actual = (Get-FileHash -Path $FilePath -Algorithm SHA256).Hash.ToLower()
     if ($actual -eq $ExpectedChecksum.ToLower()) {
-        print "[VERIFIED] $(Split-Path -Leaf $FilePath) checksum matched!`n" Green
+        print " $(Split-Path -Leaf $FilePath) checksum matched!`n" Green
         return $true
     } else {
         print "`n[ERROR] Checksum mismatch for $(Split-Path -Leaf $FilePath)! Expected: $ExpectedChecksum, Got: $actual" Red
@@ -247,6 +247,7 @@ function Download-SingleFile {
     }
 
     if (-not $Quiet) {
+        Write-Host "`n"
         log "[INFO] Downloading $DisplayName..." DarkCyan
     }
     try {
@@ -287,7 +288,7 @@ function Download-SingleFile {
         $responseStream.Close()
         $webResponse.Close()
         $ErrorActionPreference = $storeEAP
-        print "[SUCCESS] $DisplayName downloaded." Green
+        # print "[SUCCESS] $DisplayName downloaded." Green
         return $true
     }
     catch {
@@ -480,13 +481,18 @@ function Patch-TwrpRecovery {
     $null = New-Item -Path $rcDir -ItemType Directory -Force
     Push-Location $rcDir
     $cpioErr = Join-Path $workVendor "cpio_err.log"
-    & $busyboxPath cpio -i -F ../ramdisk.cpio 2> $cpioErr
+    $bb = $busyboxPath -replace '\\', '/'
+    & $busyboxPath sh -c "'$bb' cpio -idm < ../ramdisk.cpio 2> ../cpio_err.log"
     $realErrors = @()
     if (Test-Path $cpioErr) {
-        $realErrors = Get-Content -Path $cpioErr -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'Operation not permitted|Cannot mknod|^\d+ blocks$' }
+        $realErrors = @(Get-Content -Path $cpioErr -ErrorAction SilentlyContinue | Where-Object {
+            -not [string]::IsNullOrWhiteSpace($_) -and
+            $_ -notmatch 'File exists|Operation not permitted|Cannot mknod|can''t create symlink|Function not implemented|^\d+\s+blocks$'
+        })
     }
     if ($realErrors.Count -gt 0) {
         log "[WARNING] Real extraction errors found in vendor ramdisk, Skipping Vendor patch..." Yellow
+        log "[DEBUG] cpio errors: $($realErrors -join ' | ')" DarkGray
         Pop-Location
         Pop-Location
         Remove-Item $workRoot -Recurse -Force -ErrorAction SilentlyContinue
@@ -497,15 +503,19 @@ function Patch-TwrpRecovery {
         $null = New-Item -Path $fsr -ItemType Directory -Force
     }
 
-    $fstab = Get-ChildItem -Path $rcDir -Filter "fstab.qcom" -File -Recurse | Where-Object { $_.FullName -notlike "$fsr*" } | Select-Object -First 1
+    $fstab = Get-ChildItem -Path $rcDir -Filter "fstab.qcom" -File -Recurse | Where-Object { $_.FullName -notlike "$fsr\*" } | Select-Object -First 1
     if (-not $fstab) {
         log "[INFO] fstab.qcom not found outside, Searching inside first_stage_ramdisk..." DarkCyan
         $fstab = Get-ChildItem -Path $fsr -Filter "fstab.qcom" -File -Recurse | Select-Object -First 1
-    }
-    if ($fstab) {
+    } else {
         log "[INFO] Deleting any fstab.qcom files inside first_stage_ramdisk..." DarkCyan
         Get-ChildItem -Path $fsr -Filter "fstab.qcom" -File -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
-        Move-Item -Path $fstab.FullName -Destination (Join-Path $fsr "fstab.qcom") -Force
+    }
+    if ($fstab) {
+        $destFstab = Join-Path $fsr "fstab.qcom"
+        if ($fstab.FullName -ne $destFstab) {
+            Move-Item -Path $fstab.FullName -Destination $destFstab -Force
+        }
         log "[INFO] Moved $($fstab.Name) to first_stage_ramdisk/" DarkCyan
     } else {
         log "[INFO] No fstab.qcom found $([char]0x2014) generating default..." DarkCyan
@@ -536,8 +546,8 @@ mi_ext                                                  /mnt/vendor/mi_ext     e
         Write-Utf8NoBom -Path (Join-Path $fsr "fstab.qcom") -Content ($defaultFstab -replace "`r`n", "`n")
     }
 
-    Get-ChildItem -Path $rcDir | Where-Object { $_.Name -ne "first_stage_ramdisk" } | Remove-Item -Recurse -Force
-    & $busyboxPath sh -c "find . -mindepth 1 | '$($busyboxPath -replace '\\','/')' cpio -o -H newc > ../new_ramdisk.cpio 2>/dev/null"
+    Get-ChildItem -Path $rcDir -Force | Where-Object { $_.Name -ne "first_stage_ramdisk" } | Remove-Item -Recurse -Force
+    & $busyboxPath sh -c "'$bb' find . -mindepth 1 | '$bb' cpio -o -H newc > ../new_ramdisk.cpio 2>/dev/null"
     Pop-Location
 
     Move-Item "new_ramdisk.cpio" "ramdisk.cpio" -Force
@@ -621,7 +631,7 @@ function Get-RomZipPath {
     )
     $inputPath = $PathArg
     if ([string]::IsNullOrWhiteSpace($inputPath)) {
-        print "`nPlease enter the full path to an AOSP/FASTBOOT/PORT ROM ZIP file or a folder containing multiple ROM ZIPs:`n" Yellow
+        print "`n`n`nPlease enter the full path to an AOSP/FASTBOOT/PORT ROM ZIP file or a folder containing multiple ROM ZIPs:`n" Yellow
         $inputPath = Read-Host "Path"
         nl
     }
@@ -643,9 +653,9 @@ function Get-RomZipPath {
             return "fastboot"
         }
         else {
-            print "`n[DEBUG] Unkonwn ROM type for: $(Split-Path -Leaf $ZipFile)" Yellow
-            print "ZIP CONTENTS`n" DarkGray
-            Write-Host $zipContent
+            # print "`n[DEBUG] Unkonwn ROM type for: $(Split-Path -Leaf $ZipFile)" Yellow
+            # print "ZIP CONTENTS`n" DarkGray
+            # Write-Host $zipContent
             return "unknown"
         }
     }
@@ -906,7 +916,7 @@ function Rename-InstallerScripts {
 }
 
 print "`nAutomating ROM conversion for easy Fastboot/Recovery flashing for Xiaomi Pad 5 (more devices planned)`n"
-print "This script is Written and Made By °⊥⋊ɹ∀°, Telegram - '@ArKT_7', Github - 'ArKT-7'`n"
+print "This script is Written and Made By ArKT, Telegram - '@ArKT_7', Github - 'ArKT-7'`n"
 
 $minRequiredBytes = 25 * 1GB
 if ($driveInfo.Free -lt $minRequiredBytes) {
@@ -936,7 +946,7 @@ if (Test-Path $outDir) {
     $existing = Get-ChildItem -Path $outDir -Recurse -File -ErrorAction SilentlyContinue
     if ($existing) {
         do {
-            print "`n[WARNING] Existing files found in $outDir. Choose an option:`n" Yellow
+            print "`n`n`n[WARNING] Existing files found in $outDir. Choose an option:`n" Yellow
             print "1) Delete all existing files from $outDir and start fresh"
             print "2) Move old files to a backup folder"
             print "3) Exit script`n"
