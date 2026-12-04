@@ -1255,7 +1255,7 @@ Get-ChildItem -Path $targetFolderPath -Filter *.img -File | ForEach-Object {
 Download-WithFallback "$BaseUrl/files/userdata.img" "$BaseUrl/files/userdata.img" (Join-Path $imagesFolderPath "userdata.img") "userdata.img" | Out-Null
 Download-WithFallback "$BaseUrl/files/empty_frp.img" "$BaseUrl/files/empty_frp.img" (Join-Path $imagesFolderPath "empty_frp.img") "empty_frp.img" | Out-Null
 
-foreach ($binName in @("7zzs", "bootctl", "busybox", "libhidltransport.so", "libhwbinder.so", "dmsetup", "make_f2fs", "mke2fs")) {
+foreach ($binName in @("7zzs", "bootctl", "busybox", "dmsetup", "make_f2fs", "mke2fs")) {
     Download-WithFallback "$BaseUrl/auto-installer-scripts/bin/$binName" "$BaseUrl/auto-installer-scripts/bin/$binName" (Join-Path $arktMetaDir $binName) $binName | Out-Null
 }
 

@@ -972,18 +972,6 @@ download_with_fallback \
     "busybox"
 
 download_with_fallback \
-    "$BASE_URL/auto-installer-scripts/bin/libhidltransport.so" \
-    "$BASE_URL/auto-installer-scripts/bin/libhidltransport.so" \
-    "$TARGET_DIR/META-INF/com/arkt/libhidltransport.so" \
-    "libhidltransport.so"
-
-download_with_fallback \
-    "$BASE_URL/auto-installer-scripts/bin/libhwbinder.so" \
-    "$BASE_URL/auto-installer-scripts/bin/libhwbinder.so" \
-    "$TARGET_DIR/META-INF/com/arkt/libhwbinder.so" \
-    "libhwbinder.so"
-
-download_with_fallback \
     "$BASE_URL/auto-installer-scripts/bin/dmsetup" \
     "$BASE_URL/auto-installer-scripts/bin/dmsetup" \
     "$TARGET_DIR/META-INF/com/arkt/dmsetup" \

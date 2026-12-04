@@ -288,16 +288,24 @@ flash_image() {
 }
 
 change_slot() {
-    local slot=$1
-    if [ "$slot" == "a" ]; then
-        LD_PRELOAD=$UPD_TEMP_FOLDER/libhidltransport.so:$UPD_TEMP_FOLDER/libhwbinder.so $UPD_TEMP_FOLDER/bootctl set-active-boot-slot 0
-    elif [ "$slot" == "b" ]; then
-        LD_PRELOAD=$UPD_TEMP_FOLDER/libhidltransport.so:$UPD_TEMP_FOLDER/libhwbinder.so $UPD_TEMP_FOLDER/bootctl set-active-boot-slot 1
+    local slot="$1"
+    local slot_num slot_upper
+    if [ "$slot" = "a" ]; then
+        slot_num=0
+        slot_upper="A"
+    elif [ "$slot" = "b" ]; then
+        slot_num=1
+        slot_upper="B"
     else
         ui_print " Invalid slot: $slot"
+        return 1
     fi
-	#OUTPUT=$(LD_PRELOAD=$UPD_TEMP_FOLDER/libhidltransport.so:$UPD_TEMP_FOLDER/libhwbinder.so $UPD_TEMP_FOLDER/bootctl get-current-slot 2>&1)  # Capturing output
-    #ui_print "$OUTPUT"
+    if ! "$UPD_TEMP_FOLDER/bootctl" set-active-boot-slot "$slot_num"; then
+        abort "Failed to switch active boot slot to $slot_upper!"
+    fi
+    local cur_slot
+    cur_slot="$("$UPD_TEMP_FOLDER/bootctl" get-active-boot-slot 2>/dev/null || true)"
+    #ui_print " Active boot slot switched to $slot_upper (slot ${cur_slot:-$slot_num})"
 }
 
 check_file() {
@@ -381,7 +389,6 @@ flash_boot_menu() {
   ui_print " "
   flash_image "$boot_img" "boot" 0.02 4
   flash_image "$dtbo_img" "dtbo" 0.02 4
-  change_slot a
 }
 
 rm -rf "$UPD_TEMP_FOLDER"
@@ -405,10 +412,6 @@ chmod 777 "$UPD_TEMP_FOLDER/updater-script"
 
 package_extract_file "META-INF/com/arkt/bootctl" "$UPD_TEMP_FOLDER/bootctl"
 chmod 0777 "$UPD_TEMP_FOLDER/bootctl"
-package_extract_file "META-INF/com/arkt/libhidltransport.so" "$UPD_TEMP_FOLDER/libhidltransport.so"
-chmod 0777 "$UPD_TEMP_FOLDER/libhidltransport.so"
-package_extract_file "META-INF/com/arkt/libhwbinder.so" "$UPD_TEMP_FOLDER/libhwbinder.so"
-chmod 0777 "$UPD_TEMP_FOLDER/libhwbinder.so"
 package_extract_file "META-INF/com/arkt/busybox" "$UPD_TEMP_FOLDER/busybox"
 chmod 0777 "$UPD_TEMP_FOLDER/busybox"
 package_extract_file "META-INF/com/arkt/7zzs" "$UPD_TEMP_FOLDER/7zzs"
