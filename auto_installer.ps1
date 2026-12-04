@@ -912,7 +912,9 @@ function Rename-InstallerScripts {
             & "$busyboxPath" dos2unix -d $_.FullName
         }
     }
-    & "$busyboxPath" dos2unix $ConfFile
+    Get-ChildItem -Path (Join-Path $TargetDir "META-INF") -Recurse -File -Include *.sh, *.conf, *.prop, update-binary, update-binary-installer, aroma-config, updater-script | ForEach-Object {
+        & "$busyboxPath" dos2unix $_.FullName
+    }
 }
 
 print "`nAutomating ROM conversion for easy Fastboot/Recovery flashing for Xiaomi Pad 5 (more devices planned)`n"
@@ -1255,7 +1257,7 @@ Get-ChildItem -Path $targetFolderPath -Filter *.img -File | ForEach-Object {
 Download-WithFallback "$BaseUrl/files/userdata.img" "$BaseUrl/files/userdata.img" (Join-Path $imagesFolderPath "userdata.img") "userdata.img" | Out-Null
 Download-WithFallback "$BaseUrl/files/empty_frp.img" "$BaseUrl/files/empty_frp.img" (Join-Path $imagesFolderPath "empty_frp.img") "empty_frp.img" | Out-Null
 
-foreach ($binName in @("7zzs", "bootctl", "busybox", "dmsetup", "make_f2fs", "mke2fs")) {
+foreach ($binName in @("7zzs", "bootctl", "imgflash", "busybox", "dmsetup", "make_f2fs", "mke2fs")) {
     Download-WithFallback "$BaseUrl/auto-installer-scripts/bin/$binName" "$BaseUrl/auto-installer-scripts/bin/$binName" (Join-Path $arktMetaDir $binName) $binName | Out-Null
 }
 

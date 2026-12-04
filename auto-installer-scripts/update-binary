@@ -85,6 +85,7 @@ print_line() {
 abort() {
   print_exit
   nl_print_centered "$1"
+  rm -rf "$UPD_TEMP_FOLDER"
   exit 1
 }
 
@@ -105,11 +106,14 @@ aio_progress() {
     ui_print " Error: Duration value '$duration' is not a valid number"
     return 1
   fi
-  echo "set_progress $current_progress" >> "$UPD_INTERFACE"
-  sleep 0.05
-  delta=$(bb awk "BEGIN { print $target - $current_progress }")
-  echo "progress $delta $duration" >> "$UPD_INTERFACE"
-  current_progress=$target
+  if ! has_recovery_pipe; then
+    return 0
+  fi
+  if bb awk -v t="$target" -v c="$current_progress" -v d="$duration" \
+    'BEGIN { exit !(t >= c && (d == 0 || t >= 1.0)) }'; then
+    echo "set_progress $target" >> "$UPD_INTERFACE"
+    current_progress="$target"
+  fi
 }
 
 package_extract_folder() {
@@ -145,24 +149,137 @@ package_extract_file() {
   fi
 }
 
+flash_sizes_file="$UPD_TEMP_FOLDER/.img_sizes"
+flash_base_bytes="0"
+flash_total_bytes="0"
+flash_prog_start="0.30"
+flash_prog_end="0.98"
+
+has_recovery_pipe() {
+  if [ -z "$UPD_INTERFACE" ]; then
+    return 1
+  fi
+  if [ "$UPD_INTERFACE" = "/proc/self/fd/1" ]; then
+    return 1
+  fi
+  if [ ! -w "$UPD_INTERFACE" ]; then
+    return 1
+  fi
+  return 0
+}
+
+load_zip_image_sizes() {
+  7z l -slt "$UPD_ZIP" "images/*" 2>/dev/null | bb awk '
+    /^Path = / {
+      path = substr($0, 8)
+      gsub(/\r/, "", path)
+      gsub(/\\/, "/", path)
+    }
+    /^Size = / {
+      size = substr($0, 8)
+      gsub(/\r/, "", size)
+      if (path != "" && size ~ /^[0-9]+$/) {
+        print path, size
+      }
+      path = ""
+    }
+  ' > "$flash_sizes_file" 2>/dev/null || true
+}
+
+get_zip_image_size() {
+  local entry="$1"
+  if [ ! -s "$flash_sizes_file" ]; then
+    printf '0'
+    return 0
+  fi
+  bb awk -v key="$entry" '
+    $1 == key {
+      print $2
+      found = 1
+      exit
+    }
+    END {
+      if (!found) {
+        print 0
+      }
+    }
+  ' "$flash_sizes_file"
+}
+
+# pre calulate total bytes for progress scaling
+init_flash_plan() {
+  flash_prog_start="${1:-0.30}"
+  flash_prog_end="${2:-0.98}"
+  shift 2 2>/dev/null || true
+  flash_base_bytes="0"
+  load_zip_image_sizes
+  local total="0"
+  local part img_name flash_count img_size
+  for part in "$@"; do
+    img_name="${part%:*}"
+    flash_count="${part#*:}"
+    if [ "$flash_count" = "$part" ]; then
+      flash_count=1
+    fi
+    img_size="$(get_zip_image_size "images/${img_name}.img")"
+    total="$(bb awk -v t="$total" -v s="$img_size" -v c="$flash_count" \
+      'BEGIN { printf "%.0f", t + (s * c) }')"
+  done
+  flash_total_bytes="$total"
+}
+
 package_extract_image() {
     if [ $# -ne 2 ]; then
         ui_print " package_extract_image expects 2 arguments, got $#"
         ui_print " Usage: package_extract_image <src-file> <dst-file>"
         return 1
     fi
-    if ! [ -f "$UPD_TEMP_FOLDER/7zzs" ]; then
+    if [ ! -f "$UPD_TEMP_FOLDER/7zzs" ]; then
         ui_print " Error: 7zzs not found at $UPD_TEMP_FOLDER/7zzs"
         return 1
     fi
-    7z e -so "$UPD_ZIP" "$1" > "$2" || {
-        ui_print " Failed to extract image $1"
+    local src_file="$1"
+    local dst_path="$2"
+    local img_bytes="0"
+    local emit_mode="-"
+    local pipe_target="/dev/null"
+    if [ -s "$flash_sizes_file" ]; then
+        img_bytes="$(get_zip_image_size "$src_file")"
+    fi
+    if [ -x "$UPD_TEMP_FOLDER/imgflash" ] &&
+       [ "${flash_total_bytes:-0}" != "0" ] &&
+       [ "$img_bytes" != "0" ]; then
+        if has_recovery_pipe; then
+            emit_mode="1"
+            pipe_target="$UPD_INTERFACE"
+        fi
+        if ! 7z e -bso0 -bsp0 -so "$UPD_ZIP" "$src_file" |
+             "$UPD_TEMP_FOLDER/imgflash" \
+                 "$dst_path" \
+                 "$flash_base_bytes" \
+                 "$flash_total_bytes" \
+                 "$flash_prog_start" \
+                 "$flash_prog_end" \
+                 "$emit_mode" \
+                 "$img_bytes" >> "$pipe_target"; then
+            ui_print " Failed to extract/write image $src_file"
+            return 1
+        fi
+        flash_base_bytes="$(bb awk -v base="$flash_base_bytes" -v size="$img_bytes" \
+          'BEGIN { printf "%.0f", base + size }')"
+        return 0
+    fi
+    if ! 7z e -bso0 -bsp0 -so "$UPD_ZIP" "$src_file" > "$dst_path"; then
+        ui_print " Failed to extract image $src_file"
         return 1
-    }
+    fi
 }
 
 verify_device() {
   current="$(getprop ro.product.device)"
+  if [ -z "$current" ]; then
+    current="$(getprop ro.product.vendor.device)"
+  fi
   if [ "$current" != "$DEVICE_CODE" ]; then
     print_exit
     print_centered "This script is only for $DEVICE_CODE devices."
@@ -265,25 +382,40 @@ print_ascii() {
 }
 
 file_checksum() {
-local i=0
-while [ $i -lt ${#HASH_PAIRS[@]} ]; do
-  file="${HASH_PAIRS[$i]}"
-  hash="${HASH_PAIRS[$((i + 1))]}"
-  check_file_and_hash "$file" "$hash"
-  i=$((i + 2))
-done
+  local i=0
+  local done=0
+  local total=$((${#HASH_PAIRS[@]} / 2))
+  while [ $i -lt ${#HASH_PAIRS[@]} ]; do
+    file="${HASH_PAIRS[$i]}"
+    hash="${HASH_PAIRS[$((i + 1))]}"
+    check_file_and_hash "$file" "$hash"
+    done=$((done + 1))
+    if [ "$total" -gt 0 ] && has_recovery_pipe; then
+      current_progress="$(bb awk -v d="$done" -v t="$total" \
+        'BEGIN { printf "%.4f", 0.05 + (0.23 * d / t) }')"
+      echo "set_progress $current_progress" >> "$UPD_INTERFACE"
+    fi
+    i=$((i + 2))
+  done
 }
 
 flash_image() {
-    local image_name=$1
-    local partition=$2
-    local progress_start=$3
-    local progress_duration=$4
+    local image_name="$1"
+    local partition="$2"
+    local progress_start="$3"
+    local progress_duration="$4"
+    local block_base="/dev/block/platform/soc/1d84000.ufshc/by-name"
     ui_print "    Flashing ${image_name} image.."
-    aio_progress $progress_start 0
-    aio_progress 0.10 $progress_duration
-    package_extract_image "images/${image_name}.img" "/dev/block/platform/soc/1d84000.ufshc/by-name/${partition}_a"
-    package_extract_image "images/${image_name}.img" "/dev/block/platform/soc/1d84000.ufshc/by-name/${partition}_b"
+    if [ "${flash_total_bytes:-0}" = "0" ] || [ ! -x "$UPD_TEMP_FOLDER/imgflash" ]; then
+        aio_progress "$progress_start" 0
+        aio_progress 0.10 "$progress_duration"
+    fi
+    if ! package_extract_image "images/${image_name}.img" "${block_base}/${partition}_a"; then
+        abort "Failed to flash ${image_name}.img -> ${partition}_a"
+    fi
+    if ! package_extract_image "images/${image_name}.img" "${block_base}/${partition}_b"; then
+        abort "Failed to flash ${image_name}.img -> ${partition}_b"
+    fi
     ui_print " "
 }
 
@@ -387,6 +519,7 @@ flash_boot_menu() {
     fi
   done
   ui_print " "
+  init_flash_plan 0.30 0.98 "${boot_img}:2" "${dtbo_img}:2" $flash_parts
   flash_image "$boot_img" "boot" 0.02 4
   flash_image "$dtbo_img" "dtbo" 0.02 4
 }
@@ -412,6 +545,10 @@ chmod 777 "$UPD_TEMP_FOLDER/updater-script"
 
 package_extract_file "META-INF/com/arkt/bootctl" "$UPD_TEMP_FOLDER/bootctl"
 chmod 0777 "$UPD_TEMP_FOLDER/bootctl"
+if unzip -l "$UPD_ZIP" "META-INF/com/arkt/imgflash" 2>/dev/null | grep -q "META-INF/com/arkt/imgflash"; then
+    package_extract_file "META-INF/com/arkt/imgflash" "$UPD_TEMP_FOLDER/imgflash"
+    chmod 0777 "$UPD_TEMP_FOLDER/imgflash"
+fi
 package_extract_file "META-INF/com/arkt/busybox" "$UPD_TEMP_FOLDER/busybox"
 chmod 0777 "$UPD_TEMP_FOLDER/busybox"
 package_extract_file "META-INF/com/arkt/7zzs" "$UPD_TEMP_FOLDER/7zzs"
@@ -424,6 +561,9 @@ package_extract_file "META-INF/com/arkt/mke2fs" "$UPD_TEMP_FOLDER/mke2fs"
 chmod 0777 "$UPD_TEMP_FOLDER/mke2fs"
 
 if grep -q "^#!/" "$UPD_TEMP_FOLDER/updater-script"; then
+    if has_recovery_pipe; then
+        echo "progress 1.0 0" >> "$UPD_INTERFACE"
+    fi
     . "$UPD_TEMP_FOLDER/updater-script" "$@"
     . "$CONFIG_FILE"
 else

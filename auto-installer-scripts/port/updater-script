@@ -23,13 +23,13 @@ ui_print " $ROM_NAME Version: $ROM_VERSION"
 ui_print " Auto-Installer Version: 3.1"
 ui_print " "
 print_line
-aio_progress 0.5 20   # start progress from 0% to 50% in 10 seconds
+aio_progress 0.05 0   # initialize verification progress (0.05 -> 0.28 during checksums)
 ln_print_centered "Verifying files integrity and checks"
 file_checksum
 check_file "images/super.img" 
 nln_print_centered "files Verifications Done"
 print_line
-aio_progress 0.5 0 # set progress to 50% instantly 
+aio_progress 0.30 0 # set progress to 30% instantly 
 print_centered "Choose installation method:"
 if [ "$FORMAT_DEFAULT" -eq 1 ]; then
   formatask=("Option 1: Format Data (Clean Flash)" "Option 2: Don't format (Dirty Flash)")
@@ -51,8 +51,14 @@ case "$selection" in
     ;;
 esac
 print_line
-aio_progress 0.5 0 # set progress to 50% instantly 
+aio_progress 0.30 0 # set progress to 30% instantly 
 print_centered "Choose installation method:"
+flash_parts="
+  vendor_boot:2 abl:2 xbl:2 xbl_config:2 aop:2
+  bluetooth:2 cmnlib:2 cmnlib64:2 devcfg:2 dsp:2
+  hyp:2 imagefv:2 keymaster:2 modem:2 qupfw:2
+  tz:2 uefisecapp:2 vbmeta:2 vbmeta_system:2 super:1
+"
 flash_boot_menu
 flash_image "vendor_boot" "vendor_boot" 0.04 3
 flash_image "abl" "abl" 0.04 3
@@ -73,9 +79,14 @@ flash_image "tz" "tz" 0.06 2
 flash_image "uefisecapp" "uefisecapp" 0.04 3
 flash_image "vbmeta" "vbmeta" 0.06 2
 flash_image "vbmeta_system" "vbmeta_system" 0.06 2
-aio_progress 0.99 200 
+if [ "${flash_total_bytes:-0}" = "0" ] || [ ! -x "$UPD_TEMP_FOLDER/imgflash" ]; then
+  aio_progress 0.99 200
+fi
 ui_print "    Flashing super image.."
-package_extract_image "images/super.img" "/dev/block/platform/soc/1d84000.ufshc/by-name/super"
+if ! package_extract_image "images/super.img" "/dev/block/platform/soc/1d84000.ufshc/by-name/super"; then
+  abort "Failed to flash images/super.img!"
+fi
+aio_progress 0.98 0
 ui_print " "
 ui_print "    Set active boot slot a..."
 change_slot a

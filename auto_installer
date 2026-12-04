@@ -926,6 +926,12 @@ download_with_fallback \
     "bootctl"
 
 download_with_fallback \
+    "$BASE_URL/auto-installer-scripts/bin/imgflash" \
+    "$BASE_URL/auto-installer-scripts/bin/imgflash" \
+    "$TARGET_DIR/META-INF/com/arkt/imgflash" \
+    "imgflash"
+
+download_with_fallback \
     "$BASE_URL/auto-installer-scripts/bin/busybox" \
     "$BASE_URL/auto-installer-scripts/bin/busybox" \
     "$TARGET_DIR/META-INF/com/arkt/busybox" \
